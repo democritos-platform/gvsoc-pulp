@@ -28,6 +28,7 @@ Pcm_HWPE::Pcm_HWPE(vp::ComponentConf &config) : vp::Component(config)
     this->fsm_start_event = this->event_new(&Pcm_HWPE::fsm_start_handler);
     this->fsm_event = this->event_new(&Pcm_HWPE::fsm_handler);
     this->fsm_end_event = this->event_new(&Pcm_HWPE::fsm_end_handler);
+    this->done_clear_event = this->event_new(&Pcm_HWPE::done_clear_handler);
 
     // Traces
     this->traces.new_trace("trace", &this->trace);
@@ -41,8 +42,8 @@ void Pcm_HWPE::reset(bool active) {
         // Initial state of the controller FSM
         this->state.set(IDLE);
 
-        // Done reset
-        this->done.sync(false);
+        // No done.sync(false) here: it would raise a spurious PCM event in the Event Unit
+        // (see the done port in pcm.hpp)
 
         // Job queue reset
         this->job_state = 0;
@@ -217,7 +218,6 @@ void Pcm_HWPE::soft_clear() {
 
     this->state.set(IDLE);
     this->register_file[PCM_HWPE_STATUS >> 2] = 0x0;
-    this->done.sync(false);
 
     if (this->fsm_start_event->is_enqueued())
     {
