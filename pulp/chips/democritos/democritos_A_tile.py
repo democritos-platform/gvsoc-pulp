@@ -34,6 +34,29 @@ from pulp.chips.magia_v2.fractal_sync_mm_ctrl.fractal_sync_mm_ctrl import FSync_
 from pulp.chips.magia_v2.idma_mm_ctrl.idma_mm_ctrl import iDMA_mm_ctrl
 from pulp.event_unit.event_unit_v3 import Event_unit
 
+# Event Unit input lines
+EU_EVT_IDMA0_DONE = 2
+EU_EVT_IDMA1_DONE = 3
+EU_EVT_PCM_DONE   = 10
+EU_EVT_FSYNC_DONE = 24
+
+def democritos_eu_config() -> dict:
+    """Single-core Event Unit configuration (adapted from magia_v2)."""
+    return {
+        "nb_core": 1,
+        "properties": {
+            "dispatch": {"size": 8},
+            "mutex": {"nb_mutexes": 0},
+            "barriers": {"nb_barriers": 0},
+            "soc_event": {"nb_fifo_events": 8, "fifo_event": 8},
+            "events": {
+                "dispatch": 8,
+                "mutex": 0,
+                "barrier": 0
+            }
+        }
+    }
+
 
 # adapted from snitch cluster model
 # interface i_INPUT -> interleaver -> banks
@@ -119,6 +142,10 @@ class Democritos_A_Tile(gvsoc.systree.Component):
         mvm_latency = int(mvm_latency_ns/((1/100000000)*(10**9)))
         self.pcm = Pcm(self, 'pcm', mvm_latency=mvm_latency, stim_file=weights_path)
 
+        # Event Unit: collects the done lines of the tile accelerators/DMAs and clock-gates the
+        # core while it waits on them (event-based programming model instead of polling)
+        event_unit = Event_unit(self, f'tile-{tid}-event-unit', democritos_eu_config())
+
         # Fsync mm controller
         fsync_mm_ctrl = FSync_mm_ctrl(self,f'tile-{tid}-fs-ctrl-mm')
 
@@ -193,6 +220,13 @@ class Democritos_A_Tile(gvsoc.systree.Component):
                        size=DemocritosArch.PCM_SIZE,
                        rm_base=True)
 
+        # Bind OBI Xbar so that it can communicate with the Event Unit (tile-local address)
+        obi_xbar.add_mapping('local-event-unit',
+                             base=DemocritosArch.EVENT_UNIT_ADDR_START,
+                             size=DemocritosArch.EVENT_UNIT_SIZE,
+                             remove_offset=DemocritosArch.EVENT_UNIT_ADDR_START)
+        self.bind(obi_xbar, 'local-event-unit', event_unit, 'input')
+
         # Bind obi xbar so that it can write to kill_module
         obi_xbar.o_MAP(self.__i_KILLER_OUTPUT(), name="Kill-sim-mem",
                 base=DemocritosArch.TEST_END_ADDR_START,
@@ -221,6 +255,17 @@ class Democritos_A_Tile(gvsoc.systree.Component):
 
         # Bind PCM
         self.pcm.o_stream_mst(l1_tcdm.i_PCM_HWPE_INPUT())
+
+        # Bind Event Unit <-> core (clock gating + irq lines)
+        self.bind(event_unit, 'clock_0', core_cv32, 'clock')
+        self.bind(event_unit, 'irq_req_0', core_cv32, 'irq_req')
+        self.bind(core_cv32, 'irq_ack', event_unit, 'irq_ack_0')
+
+        # Bind event sources -> Event Unit
+        self.bind(idma_mm_ctrl, 'idma0_done_irq', event_unit, f'in_event_{EU_EVT_IDMA0_DONE}_pe_0')
+        self.bind(idma_mm_ctrl, 'idma1_done_irq', event_unit, f'in_event_{EU_EVT_IDMA1_DONE}_pe_0')
+        self.bind(self.pcm, 'irq', event_unit, f'in_event_{EU_EVT_PCM_DONE}_pe_0')
+        self.bind(fsync_mm_ctrl, 'fsync_done_irq', event_unit, f'in_event_{EU_EVT_FSYNC_DONE}_pe_0')
 
         # Bind FractalSync ports
         fsync_mm_ctrl.o_XIF_2_FRACTAL_EAST_WEST(self.__o_SLAVE_EAST_WEST_FRACTAL())
