@@ -7,7 +7,6 @@
 // reach it.
 void Pcm_HWPE::start_next_job() {
     this->running_job_id = this->cxt_job_id[this->cxt_use_ptr];
-    this->done.sync(false);   // deassert before the new job's completion pulse
 
     this->job = this->contexts[this->cxt_use_ptr];
 
@@ -69,13 +68,22 @@ void Pcm_HWPE::fsm_end_handler(vp::Block *__this, vp::ClockEvent *event){
     _this->state.set(IDLE);
     //_this->trace.msg(vp::TraceLevel::DEBUG, "Setting state to IDLE...\n");
     _this->register_file[PCM_HWPE_STATUS>>2] = 0x1;
-    _this->done.sync(true);
+    _this->done.sync(true); // send interrupt (1-cycle pulse, cleared by done_clear_handler)
+    if (!_this->done_clear_event->is_enqueued())
+    {
+        _this->event_enqueue(_this->done_clear_event, 1);
+    }
 
     // Auto-chain: dispatch the next queued job without waiting for a new TRIG
     if (_this->job_pending > 0 && !_this->fsm_start_event->is_enqueued())
     {
         _this->event_enqueue(_this->fsm_start_event, 1);
     }
+}
+
+void Pcm_HWPE::done_clear_handler(vp::Block *__this, vp::ClockEvent *event) {
+    Pcm_HWPE* _this = (Pcm_HWPE *) __this;
+    _this->done.sync(false); // clear interrupt
 }
 
 void Pcm_HWPE::fsm_loop() {

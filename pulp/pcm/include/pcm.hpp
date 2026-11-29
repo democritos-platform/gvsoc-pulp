@@ -187,7 +187,10 @@ public:
     // Internal state
     vp::reg_32 state;
 
-    // Done IRQ
+    // Done irq line (to the tile Event Unit). Same scheme as light_redmule / Magia iDMA and FSync
+    // ctrls: 1-cycle pulse, sync(true) on job completion and sync(false) on the next cycle.
+    // No sync(false) elsewhere (reset, job start): the Event Unit latches an event on any sync,
+    // whatever the value, so a standalone deassert would raise a spurious PCM event.
     vp::WireMaster<bool> done;
 
     // Currently dispatched job's snapshot (populated by start_next_job()),
@@ -201,6 +204,7 @@ private:
     static void fsm_start_handler(vp::Block *__this, vp::ClockEvent *event);
     static void fsm_handler(vp::Block *__this, vp::ClockEvent *event);
     static void fsm_end_handler(vp::Block *__this, vp::ClockEvent *event);
+    static void done_clear_handler(vp::Block *__this, vp::ClockEvent *event);
 
     void fsm_loop();
     int fsm();
@@ -210,6 +214,7 @@ private:
     vp::ClockEvent *fsm_start_event;
     vp::ClockEvent *fsm_event;
     vp::ClockEvent *fsm_end_event;
+    vp::ClockEvent *done_clear_event;   // deasserts the done irq 1 cycle after completion
 
     // Job queue (ACQUIRE/TRIGGER/SOFT_CLEAR protocol, depth
     // PCM_HWPE_N_CONTEXT). Job-config register writes redirect straight
