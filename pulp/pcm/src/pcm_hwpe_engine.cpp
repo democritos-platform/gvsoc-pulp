@@ -179,9 +179,9 @@ void Pcm_HWPE_Engine::compute_mvm(Pcm_HWPE *pcm, uint16_t sec_mask, bool sec_reu
     }
 
     // Just for first debug purposes - REMOVE!!
-    for (uint32_t i=0; i<512; i++){
+    /* for (uint32_t i=0; i<512; i++){
         this->pcm->trace.msg(vp::TraceLevel::DEBUG, "full_prec_res[%d] = %d\n", i, full_prec_res[i]);
-    }
+    } */
 
     // Requantize full precision results to out_bits (round to nearest, ties to even) and write to output buffer
     for (uint32_t i=0; i<512; i++){
@@ -270,10 +270,10 @@ vp::IoReqStatus Pcm_HWPE_Engine::handle_compute(
     }
 
     // Read Xi buffer - just for debugging
-    for (int i = 0; i < 512; i++)
+    /* for (int i = 0; i < 512; i++)
     {
         this->pcm->trace.msg(vp::TraceLevel::DEBUG, "Xi_buf[%d] = %d\n", i, (int8_t)this->Xi_buf[i]);
-    }
+    } */
     
 
     /********************************************************************************************
@@ -305,10 +305,10 @@ vp::IoReqStatus Pcm_HWPE_Engine::handle_compute(
         }
 
         // Reading Xi buffer, just for debugging
-        for (int i = 0; i < 512; i++)
+        /* for (int i = 0; i < 512; i++)
         {
             this->pcm->trace.msg(vp::TraceLevel::DEBUG, "Xi_buf[%d] = %d\n", i, (int8_t)this->Xi_buf[i]);
-        }
+        } */
 
         // Compute MVM
         this->compute_mvm(this->pcm, sec_mask, false, 0);
