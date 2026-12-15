@@ -141,6 +141,7 @@ class Democritos_A_Tile(gvsoc.systree.Component):
         # Conversion of latency in clock cycles (TODO: make the clock frequency configurable)
         mvm_latency = int(mvm_latency_ns/((1/100000000)*(10**9)))
         self.pcm = Pcm(self, 'pcm', mvm_latency=mvm_latency, stim_file=weights_path)
+        self.tid = tid
 
         # Event Unit: collects the done lines of the tile accelerators/DMAs and clock-gates the
         # core while it waits on them (event-based programming model instead of polling)
@@ -378,3 +379,7 @@ class Democritos_A_Tile(gvsoc.systree.Component):
         """Set the stimulus file path for the PCM module after initialization."""
         if weights_path is not None:
             self.pcm.set_stim_file(weights_path)
+
+    def set_pcm_noise(self, **noise):
+        """Set the PCM noise (see Pcm.set_noise). Each tile draws its own noise from the same seed."""
+        self.pcm.set_noise(noise_stream=self.tid, **noise)

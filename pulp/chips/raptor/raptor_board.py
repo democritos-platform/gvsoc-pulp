@@ -41,6 +41,26 @@ class RaptorBoard(gvsoc.systree.Component):
             cast=str
         )
 
+        TargetParameter(
+            self, name='pcm_readout_noise_sigma_lsb', value=0.0, cast=float,
+            description='Sigma of the Gaussian noise of each PCM output at each MVM, in LSB of the output'
+        )
+
+        TargetParameter(
+            self, name='pcm_programming_error_sigma', value=0.0, cast=float,
+            description='Sigma of the fixed Gaussian error of each PCM cell, as a fraction of the largest weight'
+        )
+
+        TargetParameter(
+            self, name='pcm_cell_read_noise_sigma', value=0.0, cast=float,
+            description='Sigma of the Gaussian noise of each PCM cell at each MVM, as a fraction of the largest weight'
+        )
+
+        TargetParameter(
+            self, name='pcm_noise_seed', value=0, cast=int,
+            description='Seed of the PCM noise'
+        )
+
         weights_path = None
 
         # When using gvsoc script, keep getting the binary using the --binary option
@@ -61,6 +81,11 @@ class RaptorBoard(gvsoc.systree.Component):
             self.soc.loader.set_binary(binary)
         if weights_path is not None:
             self.soc.set_weights_path(weights_path)
+        self.soc.set_pcm_noise(
+            readout_noise_sigma_lsb=float(self.get_parameter('pcm_readout_noise_sigma_lsb')),
+            programming_error_sigma=float(self.get_parameter('pcm_programming_error_sigma')),
+            cell_read_noise_sigma=float(self.get_parameter('pcm_cell_read_noise_sigma')),
+            noise_seed=int(self.get_parameter('pcm_noise_seed')))
 
     def handle_binary(self, binary):
         # This gets called when an executable is attached to a hierarchy of components containing

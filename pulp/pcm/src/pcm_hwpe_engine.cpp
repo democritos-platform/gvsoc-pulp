@@ -100,10 +100,76 @@ Pcm_HWPE_Engine::Pcm_HWPE_Engine(Pcm_HWPE* pcm){
 
     for(uint32_t i=0; i<512; i++)
         this->Xi_buf[i] = 0;
+
+    this->init_noise();
 }
 
 Pcm_HWPE_Engine::Pcm_HWPE_Engine() {
 	this->pcm = (Pcm_HWPE *) NULL;
+}
+
+// Read the noise sigmas and draw the programming error of every cell.
+void Pcm_HWPE_Engine::init_noise() {
+    js::Config *config = this->pcm->get_js_config();
+    uint32_t noise_seed = config->get("noise_seed")->get_int();
+    uint32_t noise_stream_index = config->get("noise_stream")->get_int();
+
+    this->readout_noise_sigma_lsb = config->get("readout_noise_sigma_lsb")->get_double();
+    this->cell_read_noise_sigma = config->get("cell_read_noise_sigma_weight")->get_double();
+
+    std::seed_seq mvm_noise_seed{noise_seed, noise_stream_index, 0u};
+    this->mvm_noise_generator.seed(mvm_noise_seed);
+
+    double programming_error_sigma = config->get("programming_error_sigma_weight")->get_double();
+    if (programming_error_sigma > 0) {
+        // Separate generator: the per-MVM noise does not depend on the programming error being enabled
+        std::seed_seq programming_error_seed{noise_seed, noise_stream_index, 1u};
+        std::mt19937_64 programming_error_generator(programming_error_seed);
+        std::normal_distribution<float> programming_error_distribution(0, programming_error_sigma);
+
+        this->programming_error.resize(PCM_NUM_LAYERS * 512 * 512);
+        for (float &cell_error : this->programming_error)
+            cell_error = programming_error_distribution(programming_error_generator);
+    }
+}
+
+// Add the noise of one MVM to the full precision results. Sectors and local arrays are selected as in the MVM.
+void Pcm_HWPE_Engine::add_noise(double *noisy_full_prec_res, const uint8_t *sectors, uint8_t active_sectors, uint32_t layer,
+    uint16_t sec_mask, bool sec_reuse, uint8_t sec_rep)
+{
+    double input_square_sum[4] = {0, 0, 0, 0}; // Per local array, over the inputs it is driven with
+
+    for (uint32_t sec=0; sec<active_sectors; sec++) {
+        uint8_t weight_sec = weight_sec_sel(sec_mask, sec_reuse, sec_rep, sec);
+        const int8_t *sec_inputs = this->Xi_buf + input_sec_sel(sec_mask, sec_reuse, sec_rep, sec) * 128;
+        uint8_t active_local_arrays = sectors[sec] != 0 ? sectors[sec] : sectors[weight_sec];
+
+        for (uint32_t local_array=0; local_array<4; local_array++) {
+            if (!(active_local_arrays & (1 << local_array)))
+                continue;
+
+            for (uint32_t j=0; j<128; j++) {
+                input_square_sum[local_array] += (double)sec_inputs[j] * sec_inputs[j];
+
+                if (!this->programming_error.empty()) {
+                    const float *row_programming_error = &this->programming_error[512 * 512 * layer + 512 * (j + weight_sec * 128)];
+                    for (uint32_t i=local_array*128; i<(local_array+1)*128; i++)
+                        noisy_full_prec_res[i] += (double)sec_inputs[j] * row_programming_error[i];
+                }
+            }
+        }
+    }
+
+    if (this->readout_noise_sigma_lsb > 0 || this->cell_read_noise_sigma > 0) {
+        double readout_noise_sigma_full_prec = this->readout_noise_sigma_lsb / this->requant_scale;
+
+        // The independent read noises of the cells of a column add up to one Gaussian
+        for (uint32_t i=0; i<512; i++) {
+            double cell_read_noise_variance = this->cell_read_noise_sigma * this->cell_read_noise_sigma * input_square_sum[i / 128];
+            double column_noise_sigma = std::sqrt(readout_noise_sigma_full_prec * readout_noise_sigma_full_prec + cell_read_noise_variance);
+            noisy_full_prec_res[i] += column_noise_sigma * this->unit_normal(this->mvm_noise_generator);
+        }
+    }
 }
 
 void Pcm_HWPE_Engine::compute_mvm(Pcm_HWPE *pcm, uint16_t sec_mask, bool sec_reuse, uint8_t sec_rep) {
@@ -183,9 +249,14 @@ void Pcm_HWPE_Engine::compute_mvm(Pcm_HWPE *pcm, uint16_t sec_mask, bool sec_reu
         this->pcm->trace.msg(vp::TraceLevel::DEBUG, "full_prec_res[%d] = %d\n", i, full_prec_res[i]);
     } */
 
+    // Analog result: exact sums plus noise
+    double noisy_full_prec_res[512];
+    std::copy(full_prec_res, full_prec_res+512, noisy_full_prec_res);
+    this->add_noise(noisy_full_prec_res, sectors, active_sectors, layer, sec_mask, sec_reuse, sec_rep);
+
     // Requantize full precision results to out_bits (round to nearest, ties to even) and write to output buffer
     for (uint32_t i=0; i<512; i++){
-        int64_t y = std::llrint(full_prec_res[i] * this->requant_scale);
+        int64_t y = std::llrint(noisy_full_prec_res[i] * this->requant_scale);
         this->Yi[i] = (int16_t)std::clamp<int64_t>(y, this->out_min, this->out_max);
     }
 

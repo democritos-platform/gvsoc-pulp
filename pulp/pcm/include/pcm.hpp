@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <stdio.h>
 #include <pthread.h>
+#include <random>
+#include <vector>
 
 #include <pcm_hwpe_archi.hpp>
 
@@ -105,6 +107,17 @@ class Pcm_HWPE_Engine {
         int32_t         out_min             ;
         int32_t         out_max             ;
         uint8_t         local_array[4]      ; // Active local arrays, set by handle_compute()
+
+        // Gaussian noise of the MVM, sigmas set by pcm.py (0 disables a term)
+        double              readout_noise_sigma_lsb ; // Per output and MVM, in LSB of the output
+        double              cell_read_noise_sigma   ; // Per cell and MVM, in weight units
+        std::vector<float>  programming_error       ; // Fixed error of each cell, in weight units, empty when disabled
+        std::mt19937_64     mvm_noise_generator     ;
+        std::normal_distribution<double> unit_normal;
+
+        void init_noise();
+        void add_noise(double *noisy_full_prec_res, const uint8_t *sectors, uint8_t active_sectors, uint32_t layer,
+            uint16_t sec_mask, bool sec_reuse, uint8_t sec_rep);
 
         int stream_out_results();
 };
