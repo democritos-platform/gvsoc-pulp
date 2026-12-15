@@ -168,4 +168,9 @@ class RaptorSoc (gvsoc.systree.Component):
             for tile in self.cluster:
                 tile.set_weights_path(weights_path)
 
+    def set_pcm_noise(self, **noise):
+        """Propagate the PCM noise settings to all A_Tiles after initialization."""
+        for tile in self.cluster:
+            tile.set_pcm_noise(**noise)
+
                                     
